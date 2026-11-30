@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Consulta existencias y ventas de dos sucursales con lenguaje natural.">
+  <title>Bodega / Asistente de inventario</title>
+  <link rel="stylesheet" href="/app.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header class="masthead">
+    <div class="shell masthead-inner">
+      <a href="/" class="brand"><span class="brand-mark" aria-hidden="true"></span>Bodega</a>
+      <p>Inventario de demostración</p>
+    </div>
+  </header>
+  <main class="shell">
+    <div class="intro">
+      <h1>Consulta tu inventario</h1>
+      <p>Pregunta por existencias, productos que debes reponer o ventas de una sucursal.</p>
+    </div>
+    <div class="workspace">
+      <section class="chat-panel" aria-labelledby="chat-title">
+        <header class="panel-head">
+          <div><h2 id="chat-title">Asistente</h2><p>Consultas para Xela y Totonicapán</p></div>
+          <button id="clear" class="erase" type="button">Limpiar chat</button>
+        </header>
+        <div class="conversation" id="conversation" role="log" aria-label="Conversación" aria-live="polite" tabindex="0">
+          <article class="message assistant"><p>¿Qué quieres revisar hoy?</p></article>
+        </div>
+        <div class="examples" aria-label="Ejemplos de consulta">
+          <button type="button">¿Cuántos FO-120 quedan en Xela?</button>
+          <button type="button">¿Qué debo reponer?</button>
+          <button type="button">¿Qué se vendió más en los últimos 7 días?</button>
+        </div>
+        <form id="chat-form">
+          <label for="question">Tu consulta</label>
+          <div class="composer">
+            <input id="question" name="message" maxlength="500" required autocomplete="off" placeholder="Escribe una pregunta…">
+            <button id="send" type="submit">Enviar</button>
+          </div>
+          <p id="chat-status" class="feedback" role="status"></p>
+        </form>
+      </section>
+      <aside class="stock-panel" aria-labelledby="stock-title">
+        <header class="panel-head stock-head">
+          <div><h2 id="stock-title">Existencias</h2><p>Unidades disponibles por sucursal</p></div>
+        </header>
+        <p class="stock-summary" id="stock-summary" role="status">Cargando inventario…</p>
+        <div class="stock-table">
+          <table>
+            <thead><tr><th scope="col">Producto</th><th scope="col">Xela</th><th scope="col">Toto<span class="visually-hidden">nicapán</span></th></tr></thead>
+            <tbody id="stock-items"></tbody>
+          </table>
+        </div>
+        <p class="stock-note">Las cifras resaltadas están por debajo del mínimo.</p>
+      </aside>
+    </div>
+  </main>
+</body>
+</html>
