@@ -23,7 +23,7 @@ public sealed class FreeInterpreter(IHttpClientFactory clients, IConfiguration c
             model = "openrouter/free",
             max_tokens = 160,
             response_format = new { type = "json_object" },
-            provider = new { data_collection = "deny", require_parameters = true },
+            provider = new { data_collection = "deny", require_parameters = true, max_price = new { prompt = 0, completion = 0, request = 0 } },
             messages = new[]
             {
                 new { role = "system", content = "Classify inventory questions as JSON only. Keys: kind (stock, lowStock, sales), sku (known SKU or null), branch (known name or null), days (integer 1 through 90, default 7). Use null for an unsupported request by returning kind: null. Ask for clarification by returning kind: null if product is ambiguous. You cannot execute operations." },
