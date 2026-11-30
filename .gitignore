@@ -1,0 +1,10 @@
+bin/
+obj/
+.local/
+.env
+.env.*
+!.env.example
+*.db
+*.db-*
+artifacts/
+appsettings.Local.json
