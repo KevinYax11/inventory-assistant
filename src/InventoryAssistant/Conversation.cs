@@ -49,7 +49,7 @@ public sealed partial class Conversation(Inventory inventory, FreeInterpreter ai
         if (code is not null || kind is QueryKind.LowStock or QueryKind.Sales)
             return await Answer(new(kind, code, branch, days), "local", ct);
 
-        // WhatsApp uses the in-process interpreter. Only the optional web demo can opt in to the provider.
+        // Both channels can opt in explicitly. The provider only selects a predefined read query.
         if (allowExternalModel && await ai.Interpret(request.Message!, context, products, branches, ct) is { } inferred)
             return await Answer(inferred, "openrouter", ct);
 
