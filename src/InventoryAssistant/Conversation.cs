@@ -13,8 +13,10 @@ public sealed partial class Conversation(Inventory inventory, FreeInterpreter ai
         var catalog = (await inventory.Snapshot(ct)).Items;
         var products = catalog.DistinctBy(item => item.Sku).ToArray();
         var branches = catalog.Select(item => item.Branch).Distinct().ToArray();
+        var priorKind = ParseKind(request.Context?.Kind);
         var context = new ChatContext(products.Any(item => item.Sku == request.Context?.Sku) ? request.Context!.Sku : null,
-            branches.Contains(request.Context?.Branch) ? request.Context!.Branch : null);
+            branches.Contains(request.Context?.Branch) ? request.Context!.Branch : null, priorKind?.ToString(),
+            request.Context?.Days is >= 1 and <= 90 ? request.Context.Days : null);
         var text = Normalize(request.Message ?? string.Empty);
         if (text.Length == 0) return Help(context);
 
@@ -28,19 +30,23 @@ public sealed partial class Conversation(Inventory inventory, FreeInterpreter ai
             branch = branches.Single(name => name != context.Branch);
         }
         var allBranches = text.Contains("ambas") || text.Contains("todas las sucursales");
-        var followUp = text.StartsWith("y ", StringComparison.Ordinal) || text.Contains("otra sucursal")
-            || text is "y ahora" or "cuantos quedan" or "en ambas sucursales";
+        var duration = Window().Match(text);
+        var followUp = text.StartsWith("y ", StringComparison.Ordinal) || text.Contains("otra sucursal") ||
+            text.Contains("del mismo") || text.Contains("de ese") || allBranches ||
+            text is "cuantos quedan" or "cuantas quedan" ||
+            (branch is not null && text.StartsWith("en ", StringComparison.Ordinal)) ||
+            (duration.Success && priorKind == QueryKind.Sales && text.StartsWith("en ", StringComparison.Ordinal));
         var sku = FindProducts(text, products);
         if (sku.Length > 1)
         {
             var choices = string.Join(" o ", sku.Select(item => $"{item.Product} ({item.Sku})"));
-            return Say($"¿Te refieres a {choices}?", new(null, branch ?? context.Branch));
+            return Say($"¿Te refieres a {choices}?", context with { Sku = null, Branch = branch ?? context.Branch });
         }
         var code = sku.FirstOrDefault()?.Sku ?? (followUp ? context.Sku : null);
         branch = allBranches ? null : branch ?? (followUp || code is not null ? context.Branch : null);
-        var kind = GetKind(text);
-        var days = 7;
-        var duration = Window().Match(text);
+        var explicitKind = GetKind(text);
+        var kind = explicitKind ?? (followUp ? priorKind : null) ?? QueryKind.Stock;
+        var days = followUp ? context.Days ?? 7 : 7;
         if (duration.Success && (!int.TryParse(duration.Groups[1].Value, out days) || days is < 1 or > 90))
             return Say("Puedo consultar ventas de los últimos 1 a 90 días. ¿Qué período quieres revisar?", context);
 
@@ -59,7 +65,7 @@ public sealed partial class Conversation(Inventory inventory, FreeInterpreter ai
     private async Task<ChatReply> Answer(Query query, string method, CancellationToken ct)
     {
         var rows = await inventory.Execute(query, ct);
-        var context = new ChatContext(query.Sku, query.Branch);
+        var context = new ChatContext(query.Sku, query.Branch, query.Kind.ToString(), query.Kind == QueryKind.Sales ? query.Days : null);
         var location = query.Branch is null ? "las dos sucursales" : query.Branch;
         if (rows.Count == 0)
             return new(query.Kind == QueryKind.LowStock ? $"No hay productos por debajo del mínimo en {location}." :
@@ -92,15 +98,23 @@ public sealed partial class Conversation(Inventory inventory, FreeInterpreter ai
         "Por ejemplo: «¿Cuántos FO-120 quedan en Xela?» o «¿Qué se vendió más en los últimos 7 días?»", context);
     private static ChatReply Say(string message, ChatContext context) => new(message, context, [], null, "local");
 
-    private static QueryKind GetKind(string text)
+    private static QueryKind? ParseKind(string? value) => value?.ToLowerInvariant() switch
+    {
+        "stock" => QueryKind.Stock, "lowstock" => QueryKind.LowStock, "sales" => QueryKind.Sales, _ => null,
+    };
+
+    private static QueryKind? GetKind(string text)
     {
         if (text.Contains("bajo") || text.Contains("minimo") || text.Contains("reponer") || text.Contains("agotado"))
             return QueryKind.LowStock;
-        return text.Contains("vend") || text.Contains("venta") || text.Contains("rotacion") ? QueryKind.Sales : QueryKind.Stock;
+        if (text.Contains("vend") || text.Contains("venta") || text.Contains("rotacion")) return QueryKind.Sales;
+        if (text.Contains("queda") || text.Contains("existencia") || text.Contains("stock")) return QueryKind.Stock;
+        return null;
     }
 
     private static StockRow[] FindProducts(string text, StockRow[] products)
     {
+        text = text.Replace("filtros", "filtro", StringComparison.Ordinal);
         var compact = text.Replace("-", "");
         var exact = products.Where(item => Regex.IsMatch(compact, $@"\b{Regex.Escape(item.Sku.ToLowerInvariant().Replace("-", ""))}\b")).ToArray();
         if (exact.Length > 0) return exact;

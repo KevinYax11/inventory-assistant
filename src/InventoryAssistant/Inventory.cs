@@ -4,7 +4,7 @@ namespace InventoryAssistant;
 
 public sealed record StockRow(string Sku, string Product, string Branch, int Available, int Minimum, int Sold);
 public sealed record StockSnapshot(IReadOnlyList<StockRow> Items);
-public sealed record ChatContext(string? Sku, string? Branch);
+public sealed record ChatContext(string? Sku, string? Branch, string? Kind = null, int? Days = null);
 public sealed record ChatRequest(string? Message, ChatContext? Context);
 public sealed record ChatReply(string Answer, ChatContext Context, IReadOnlyList<StockRow> Rows, int? Days, string Method);
 internal enum QueryKind { Stock, LowStock, Sales }
@@ -45,6 +45,15 @@ public sealed class Inventory
             """;
         await schema.ExecuteNonQueryAsync(ct);
         using var tx = db.BeginTransaction();
+        await using var version = db.CreateCommand();
+        version.Transaction = tx;
+        version.CommandText = "PRAGMA user_version";
+        if (Convert.ToInt64(await version.ExecuteScalarAsync(ct)) == 0)
+        {
+            await Run(db, tx, "ALTER TABLE conversations ADD COLUMN kind TEXT", ct);
+            await Run(db, tx, "ALTER TABLE conversations ADD COLUMN days INTEGER", ct);
+            await Run(db, tx, "PRAGMA user_version=1", ct);
+        }
         if (await Run(db, tx, "INSERT OR IGNORE INTO seed VALUES(1)", ct) == 1)
         {
             var rows = new (string Sku, string Product, int Xela, int Toto, int Minimum, int SoldX, int SoldT)[]
@@ -129,9 +138,10 @@ public sealed class Inventory
         await using var db = await Connect(ct);
         using var tx = db.BeginTransaction();
         await Run(db, tx, """
-            INSERT INTO conversations VALUES($sender,$sku,$branch,$now)
-            ON CONFLICT(sender) DO UPDATE SET sku=$sku,branch=$branch,touched=$now
-            """, ct, ("$sender", sender), ("$sku", context.Sku), ("$branch", context.Branch), ("$now", Now()));
+            INSERT INTO conversations(sender,sku,branch,touched,kind,days) VALUES($sender,$sku,$branch,$now,$kind,$days)
+            ON CONFLICT(sender) DO UPDATE SET sku=$sku,branch=$branch,touched=$now,kind=$kind,days=$days
+            """, ct, ("$sender", sender), ("$sku", context.Sku), ("$branch", context.Branch),
+                ("$now", Now()), ("$kind", context.Kind), ("$days", context.Days));
         await Run(db, tx, "UPDATE webhook_events SET state='done',touched=$now WHERE id=$id", ct, ("$id", id), ("$now", Now()));
         await Run(db, tx, "DELETE FROM webhook_events WHERE touched < $cutoff", ct, ("$cutoff", Now() - 8 * 86400));
         await Run(db, tx, "DELETE FROM conversations WHERE touched < $cutoff", ct, ("$cutoff", Now() - 86400));
@@ -148,12 +158,13 @@ public sealed class Inventory
     {
         await using var db = await Connect(ct);
         await using var cmd = db.CreateCommand();
-        cmd.CommandText = "SELECT sku,branch FROM conversations WHERE sender=$sender AND touched >= $cutoff";
+        cmd.CommandText = "SELECT sku,branch,kind,days FROM conversations WHERE sender=$sender AND touched >= $cutoff";
         cmd.Parameters.AddWithValue("$sender", sender);
         cmd.Parameters.AddWithValue("$cutoff", Now() - 86400);
         await using var reader = await cmd.ExecuteReaderAsync(ct);
         return await reader.ReadAsync(ct)
-            ? new(reader.IsDBNull(0) ? null : reader.GetString(0), reader.IsDBNull(1) ? null : reader.GetString(1))
+            ? new(reader.IsDBNull(0) ? null : reader.GetString(0), reader.IsDBNull(1) ? null : reader.GetString(1),
+                  reader.IsDBNull(2) ? null : reader.GetString(2), reader.IsDBNull(3) ? null : reader.GetInt32(3))
             : null;
     }
 
