@@ -3,34 +3,69 @@ const input = document.querySelector('#question');
 const log = document.querySelector('#conversation');
 const status = document.querySelector('#chat-status');
 const clear = document.querySelector('#clear');
-const controls = [...document.querySelectorAll('.examples button'), clear, document.querySelector('#send')];
+const contextPanel = document.querySelector('#query-context');
+const examples = [...document.querySelectorAll('.examples button')];
+const sendButton = document.querySelector('#send');
+const stockSearch = document.querySelector('#stock-search');
+const lowFilter = document.querySelector('#only-low');
+const branchButtons = [...document.querySelectorAll('.branch-filters button')];
+const summary = document.querySelector('#stock-summary');
+const table = document.querySelector('#stock-table');
+const tableHead = document.querySelector('#stock-head');
+const tableBody = document.querySelector('#stock-items');
+const refresh = document.querySelector('#refresh-stock');
+const branchNames = branchButtons.map(button => button.dataset.branch).filter(Boolean);
+const queryNames = new Map([['Stock', 'Existencias'], ['LowStock', 'Reposición'], ['Sales', 'Ventas']]);
 let chatContext = null;
 let sending = false;
+let inventory = [];
+let stockFailed = false;
+let activeBranch = '';
+
+function node(tag, text, className) {
+  const element = document.createElement(tag);
+  if (text !== undefined) element.textContent = text;
+  if (className) element.className = className;
+  return element;
+}
 
 function message(text, kind, rows = []) {
-  const entry = document.createElement('article');
-  entry.className = 'message ' + kind;
-  const paragraph = document.createElement('p');
-  paragraph.textContent = text;
-  entry.append(paragraph);
+  const entry = node('article', undefined, 'message ' + kind);
+  const author = kind === 'user' ? 'Tú' : 'Asistente';
+  entry.append(node('span', author + ': ', 'visually-hidden'), node('p', text));
   if (rows.length) {
-    const evidence = document.createElement('small');
-    evidence.className = 'evidence';
-    evidence.textContent = rows.length === 1 ? 'Fuente: 1 registro del inventario' : 'Fuente: ' + rows.length + ' registros del inventario';
-    entry.append(evidence);
+    const detail = rows.length === 1 ? '1 registro del inventario' : rows.length + ' registros del inventario';
+    entry.append(node('small', 'Fuente: ' + detail, 'evidence'));
   }
   log.append(entry);
   log.scrollTop = log.scrollHeight;
+  return entry;
+}
+
+function showContext() {
+  const details = [
+    ['Consulta', queryNames.get(chatContext?.kind)],
+    ['Producto', chatContext?.sku],
+    ['Sucursal', chatContext?.branch],
+    ['Período', chatContext?.days ? chatContext.days + ' días' : null],
+  ].filter(([, value]) => value);
+  contextPanel.replaceChildren(...details.map(([label, value]) => {
+    const item = node('div');
+    item.append(node('dt', label), node('dd', value));
+    return item;
+  }));
+  contextPanel.hidden = details.length === 0;
 }
 
 async function send(question) {
   if (!question || sending) return;
+  const activeControl = document.activeElement;
   sending = true;
-  controls.forEach(button => { button.disabled = true; });
+  [...examples, clear, sendButton].forEach(button => { button.disabled = true; });
   status.classList.remove('error');
   status.textContent = 'Consultando inventario…';
   input.value = '';
-  message(question, 'user');
+  const pending = message(question, 'user');
   try {
     const response = await fetch('/api/chat', {
       method: 'POST',
@@ -43,16 +78,24 @@ async function send(question) {
     }
     const reply = await response.json();
     chatContext = reply.context;
+    showContext();
     message(reply.answer, 'assistant', reply.rows);
     status.textContent = '';
   } catch (error) {
+    pending.remove();
     status.classList.add('error');
-    status.textContent = error.message;
-    input.value = question;
+    status.textContent = error instanceof Error ? error.message : 'Vuelve a intentar la consulta.';
+    if (!input.value) input.value = question;
   } finally {
     sending = false;
-    controls.forEach(button => { button.disabled = false; });
-    input.focus({ preventScroll: true });
+    [...examples, sendButton].forEach(button => { button.disabled = false; });
+    clear.disabled = log.childElementCount === 1;
+    if ([input, sendButton, document.body].includes(document.activeElement) && !examples.includes(activeControl)) {
+      input.focus({ preventScroll: true });
+    }
+    else if (examples.includes(activeControl) && document.activeElement === document.body) {
+      activeControl.focus({ preventScroll: true });
+    }
   }
 }
 
@@ -63,52 +106,96 @@ form.addEventListener('submit', event => {
 clear.addEventListener('click', () => {
   chatContext = null;
   log.replaceChildren();
+  status.classList.remove('error');
   status.textContent = '';
   input.value = '';
+  clear.disabled = true;
+  showContext();
   message('¿Qué quieres revisar hoy?', 'assistant');
   input.focus();
 });
-document.querySelectorAll('.examples button').forEach(button =>
-  button.addEventListener('click', () => { void send(button.textContent.trim()); }));
+examples.forEach(button => button.addEventListener('click', () => { void send(button.dataset.question); }));
 
-async function loadStock() {
-  const summary = document.querySelector('#stock-summary');
-  const body = document.querySelector('#stock-items');
-  try {
-    const response = await fetch('/api/inventory');
-    if (!response.ok) throw new Error();
-    const { items } = await response.json();
-    const products = new Map();
-    for (const item of items) {
-      if (!products.has(item.sku)) products.set(item.sku, { name: item.product, stock: new Map() });
-      products.get(item.sku).stock.set(item.branch, item);
-    }
-    for (const [sku, product] of products) {
-      const line = document.createElement('tr');
-      const name = document.createElement('th');
-      name.scope = 'row';
-      name.textContent = product.name;
-      const reference = document.createElement('small');
-      reference.textContent = sku;
-      name.append(reference);
-      line.append(name);
-      for (const branch of ['Xela', 'Totonicapán']) {
-        const cell = document.createElement('td');
-        const row = product.stock.get(branch);
-        const value = document.createElement('span');
-        const low = row && row.available < row.minimum;
-        value.className = low ? 'qty low' : 'qty';
-        value.textContent = row?.available ?? '—';
-        if (low) value.setAttribute('aria-label', row.available + ' unidades, por debajo del mínimo de ' + row.minimum);
-        cell.append(value);
-        line.append(cell);
+const normalize = value => value.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLocaleLowerCase('es');
+const needsAttention = row => row.available < row.minimum;
+
+function renderStock() {
+  const columns = activeBranch ? [activeBranch] : branchNames;
+  const term = normalize(stockSearch.value.trim());
+  const rows = inventory.filter(item => columns.includes(item.branch) &&
+    normalize(item.sku + ' ' + item.product).includes(term));
+  const products = new Map();
+  for (const item of rows) {
+    if (!products.has(item.sku)) products.set(item.sku, { name: item.product, stock: new Map() });
+    products.get(item.sku).stock.set(item.branch, item);
+  }
+  const visible = [...products].filter(([, product]) => !lowFilter.checked || [...product.stock.values()].some(needsAttention));
+  const headings = node('tr');
+  for (const name of ['Producto', ...columns]) {
+    const heading = node('th', name);
+    heading.scope = 'col';
+    headings.append(heading);
+  }
+  tableHead.replaceChildren(headings);
+
+  tableBody.replaceChildren(...visible.map(([sku, product]) => {
+    const line = node('tr');
+    const label = node('th', product.name);
+    label.scope = 'row';
+    label.append(node('small', sku));
+    line.append(label);
+    for (const branch of columns) {
+      const cell = node('td');
+      const row = product.stock.get(branch);
+      const low = row && needsAttention(row);
+      const value = node('span', row ? row.available : 'Sin datos', low ? 'qty low' : 'qty');
+      if (low) {
+        value.append(node('span', ' Bajo', 'qty-state'), node('span', ', mínimo de ' + row.minimum, 'visually-hidden'));
       }
-      body.append(line);
+      cell.append(value);
+      line.append(cell);
     }
-    const low = items.filter(item => item.available < item.minimum).length;
-    summary.textContent = low === 1 ? '1 existencia por debajo del mínimo' : low + ' existencias por debajo del mínimo';
-  } catch {
-    summary.textContent = 'No pudimos cargar el inventario. Recarga la página para volver a intentar.';
+    return line;
+  }));
+  table.hidden = visible.length === 0;
+  if (stockFailed) summary.textContent = inventory.length
+    ? 'No se pudo actualizar. Se muestran los últimos datos cargados.'
+    : 'No se pudo cargar el inventario. Usa Actualizar para volver a intentar.';
+  else if (!visible.length) summary.textContent = 'No hay productos para estos filtros.';
+  else {
+    const low = visible.reduce((count, [, product]) => count + [...product.stock.values()].filter(needsAttention).length, 0);
+    const count = visible.length === 1 ? '1 producto' : visible.length + ' productos';
+    summary.textContent = count + (low === 1 ? ', 1 existencia baja' : ', ' + low + ' existencias bajas');
   }
 }
+
+async function loadStock() {
+  refresh.disabled = true;
+  summary.textContent = 'Cargando inventario…';
+  try {
+    const response = await fetch('/api/inventory');
+    if (!response.ok) throw new Error('Inventory was unavailable.');
+    const { items } = await response.json();
+    inventory = items;
+    stockFailed = false;
+    document.querySelector('#product-count').textContent = new Set(items.map(item => item.sku)).size;
+    document.querySelector('#branch-count').textContent = new Set(items.map(item => item.branch)).size;
+    document.querySelector('#low-count').textContent = items.filter(needsAttention).length;
+    document.querySelector('#overview').hidden = false;
+  } catch {
+    stockFailed = true;
+  } finally {
+    refresh.disabled = false;
+    renderStock();
+  }
+}
+
+branchButtons.forEach(button => button.addEventListener('click', () => {
+  activeBranch = button.dataset.branch;
+  branchButtons.forEach(control => control.setAttribute('aria-pressed', String(control === button)));
+  renderStock();
+}));
+stockSearch.addEventListener('input', renderStock);
+lowFilter.addEventListener('change', renderStock);
+refresh.addEventListener('click', () => { void loadStock(); });
 void loadStock();

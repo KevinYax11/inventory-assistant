@@ -4,58 +4,84 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="Consulta existencias y ventas de dos sucursales con lenguaje natural.">
-  <title>Bodega / Asistente de inventario</title>
+  <title>Bodega | Inventario</title>
   <link rel="stylesheet" href="/app.css">
   <script src="/app.js" defer></script>
 </head>
 <body>
+  <a class="skip" href="#workspace">Saltar al espacio de trabajo</a>
   <header class="masthead">
     <div class="shell masthead-inner">
       <a href="/" class="brand"><span class="brand-mark" aria-hidden="true"></span>Bodega</a>
-      <p>Inventario de demostración</p>
+      <nav aria-label="Espacio de trabajo">
+        <a href="#chat-title">Asistente</a>
+        <a href="#stock-title">Existencias</a>
+      </nav>
+      <span class="environment">Datos de demostración</span>
     </div>
   </header>
-  <main class="shell">
-    <div class="intro">
-      <h1>Consulta tu inventario</h1>
-      <p>Pregunta por existencias, productos que debes reponer o ventas de una sucursal.</p>
-    </div>
+  <main class="shell" id="workspace" tabindex="-1">
+    <header class="intro">
+      <div>
+        <h1>Inventario de sucursales</h1>
+        <p>Consulta existencias, ventas y reposición para Xela y Totonicapán.</p>
+      </div>
+      <dl class="overview" id="overview" hidden>
+        <div><dt>Productos</dt><dd id="product-count"></dd></div>
+        <div><dt>Sucursales</dt><dd id="branch-count"></dd></div>
+        <div class="attention"><dt>Existencias bajas</dt><dd id="low-count"></dd></div>
+      </dl>
+    </header>
     <div class="workspace">
-      <section class="chat-panel" aria-labelledby="chat-title">
+      <section class="panel chat-panel" aria-labelledby="chat-title">
         <header class="panel-head">
-          <div><h2 id="chat-title">Asistente</h2><p>Consultas para Xela y Totonicapán</p></div>
-          <button id="clear" class="erase" type="button">Limpiar chat</button>
+          <div><h2 id="chat-title">Asistente</h2><p>Consultas de solo lectura</p></div>
+          <button id="clear" class="quiet" type="button" disabled>Nueva conversación</button>
         </header>
+        <dl id="query-context" class="query-context" aria-label="Contexto de la última consulta" hidden></dl>
         <div class="conversation" id="conversation" role="log" aria-label="Conversación" aria-live="polite" tabindex="0">
           <article class="message assistant"><p>¿Qué quieres revisar hoy?</p></article>
         </div>
         <div class="examples" aria-label="Ejemplos de consulta">
-          <button type="button">¿Cuántos FO-120 quedan en Xela?</button>
-          <button type="button">¿Qué debo reponer?</button>
-          <button type="button">¿Qué se vendió más en los últimos 7 días?</button>
+          <button type="button" data-question="¿Cuántos FO-120 quedan en Xela?">Existencias por SKU</button>
+          <button type="button" data-question="¿Qué debo reponer?">Productos por reponer</button>
+          <button type="button" data-question="¿Qué se vendió más en los últimos 7 días?">Ventas de 7 días</button>
         </div>
         <form id="chat-form">
           <label for="question">Tu consulta</label>
           <div class="composer">
-            <input id="question" name="message" maxlength="500" required autocomplete="off" placeholder="Escribe una pregunta…">
+            <input id="question" name="message" maxlength="500" required autocomplete="off" placeholder="Por ejemplo, ¿cuántos FO-120 quedan?">
             <button id="send" type="submit">Enviar</button>
           </div>
           <p id="chat-status" class="feedback" role="status"></p>
         </form>
       </section>
-      <aside class="stock-panel" aria-labelledby="stock-title">
-        <header class="panel-head stock-head">
+      <section class="panel stock-panel" aria-labelledby="stock-title" id="stock-panel">
+        <header class="panel-head">
           <div><h2 id="stock-title">Existencias</h2><p>Unidades disponibles por sucursal</p></div>
+          <button id="refresh-stock" class="quiet" type="button">Actualizar</button>
         </header>
+        <div class="stock-tools">
+          <label for="stock-search">Producto o SKU</label>
+          <input id="stock-search" type="search" name="stock-search" maxlength="80" autocomplete="off" placeholder="Buscar producto o SKU…">
+          <div class="stock-filters">
+            <div class="branch-filters" role="group" aria-label="Sucursal">
+              <button type="button" data-branch="" aria-pressed="true">Todas</button>
+              <button type="button" data-branch="Xela" aria-pressed="false">Xela</button>
+              <button type="button" data-branch="Totonicapán" aria-pressed="false">Totonicapán</button>
+            </div>
+            <label class="low-filter"><input id="only-low" type="checkbox"> Solo stock bajo</label>
+          </div>
+        </div>
         <p class="stock-summary" id="stock-summary" role="status">Cargando inventario…</p>
-        <div class="stock-table">
+        <div class="stock-table" id="stock-table" hidden>
           <table>
-            <thead><tr><th scope="col">Producto</th><th scope="col">Xela</th><th scope="col">Toto<span class="visually-hidden">nicapán</span></th></tr></thead>
+            <caption class="visually-hidden">Productos y unidades disponibles</caption>
+            <thead id="stock-head"></thead>
             <tbody id="stock-items"></tbody>
           </table>
         </div>
-        <p class="stock-note">Las cifras resaltadas están por debajo del mínimo.</p>
-      </aside>
+      </section>
     </div>
   </main>
 </body>
