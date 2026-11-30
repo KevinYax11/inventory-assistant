@@ -23,5 +23,5 @@ jobs:
         run: |
           docker build -t inventory-assistant:ci .
           docker run -d --name inventory-ci -p 127.0.0.1:8080:8080 inventory-assistant:ci
-          curl --fail --retry 10 --retry-connrefused http://127.0.0.1:8080/health
+          curl --fail --silent --show-error --retry 12 --retry-all-errors --retry-delay 1 --max-time 3 http://127.0.0.1:8080/health || { docker logs inventory-ci; exit 1; }
           docker exec inventory-ci test -s /data/inventory.db
