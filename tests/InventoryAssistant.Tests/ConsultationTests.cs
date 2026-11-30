@@ -206,6 +206,113 @@ public sealed class ConsultationTests : IDisposable
         Assert.Equal(8, Assert.Single(supported.Rows).Available);
     }
 
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    public async Task EmptyChatMessagesAreRejected(string message)
+    {
+        using var client = Start();
+        using var response = await client.PostAsJsonAsync("/api/chat", new ChatRequest(message, null));
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var problem = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Contains("1 a 500", problem.GetProperty("error").GetString());
+        Assert.Empty(modelRequests);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(91)]
+    public async Task SalesQueriesRejectOutOfRangeWindows(int days)
+    {
+        using var client = Start();
+        var answer = await Chat(client, $"¿Qué se vendió en los últimos {days} días?");
+
+        Assert.Contains("1 a 90 días", answer.Answer);
+        Assert.Empty(answer.Rows);
+    }
+
+    [Fact]
+    public async Task PublicInventoryReturnsBothBranchesAndStockThresholds()
+    {
+        using var client = Start();
+        using var response = await client.GetAsync("/api/inventory");
+        response.EnsureSuccessStatusCode();
+        var inventory = await response.Content.ReadFromJsonAsync<JsonElement>();
+        var rows = inventory.GetProperty("items").EnumerateArray().ToArray();
+
+        Assert.Equal(12, rows.Length);
+        var xelaFilter = Assert.Single(rows, row =>
+            row.GetProperty("sku").GetString() == "FO-120" && row.GetProperty("branch").GetString() == "Xela");
+        Assert.Equal(8, xelaFilter.GetProperty("available").GetInt32());
+        Assert.Equal(10, xelaFilter.GetProperty("minimum").GetInt32());
+        Assert.Equal("nosniff", Assert.Single(response.Headers.GetValues("X-Content-Type-Options")));
+    }
+
+    [Fact]
+    public async Task InventoryStaysAvailableAfterTheChatQuotaIsReached()
+    {
+        using var client = Start();
+        for (var index = 0; index < 20; index++)
+        {
+            using var accepted = await client.PostAsJsonAsync("/api/chat", new ChatRequest("FO-120 en Xela", null));
+            Assert.Equal(HttpStatusCode.OK, accepted.StatusCode);
+        }
+
+        using var limited = await client.PostAsJsonAsync("/api/chat", new ChatRequest("FO-120 en Xela", null));
+        using var inventory = await client.GetAsync("/api/inventory");
+
+        Assert.Equal(HttpStatusCode.TooManyRequests, limited.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, inventory.StatusCode);
+    }
+
+    [Fact]
+    public async Task ConcurrentWebhookRetriesSendOneReply()
+    {
+        using var client = Start();
+        var results = await Task.WhenAll(Enumerable.Range(0, 5)
+            .Select(_ => Event(client, "simultaneous-retry", "FO-120 en Xela")));
+
+        foreach (var response in results)
+        {
+            using (response)
+                Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        }
+
+        Assert.Contains("Xela: 8 unidades", Assert.Single(replies));
+    }
+
+    [Fact]
+    public async Task PermanentGraphRejectionDoesNotResendOrSaveFailedContext()
+    {
+        using var client = Start();
+        status.Enqueue(HttpStatusCode.Forbidden);
+
+        using var rejected = await Event(client, "message-1", "FO-120 en Xela");
+        using var duplicate = await Event(client, "message-1", "FO-120 en Xela");
+        using var followUp = await Event(client, "message-2", "¿Y en la otra sucursal?");
+
+        Assert.Equal(HttpStatusCode.OK, rejected.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, duplicate.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, followUp.StatusCode);
+        Assert.Collection(replies,
+            answer => Assert.Contains("Xela: 8 unidades", answer),
+            answer => Assert.Contains("¿Quieres consultar Xela o Totonicapán?", answer));
+    }
+
+    [Fact]
+    public async Task WhatsAppUsesLocalInterpretationUnlessExplicitlyEnabled()
+    {
+        using var client = Start(modelReply: """
+            {"kind":"stock","sku":"FO-120","branch":"Xela","days":7}
+            """);
+        using var accepted = await Event(client, "message-1", "Necesito verificar si puedo entregar el pedido del taller.");
+
+        Assert.Equal(HttpStatusCode.OK, accepted.StatusCode);
+        Assert.Single(replies);
+        Assert.Empty(modelRequests);
+    }
+
     private HttpClient Start(bool whatsapp = true, int responseLimit = 800, string? modelReply = null,
         bool allowExternalOnWhatsApp = false, bool providerRateLimited = false)
     {
