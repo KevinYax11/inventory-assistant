@@ -38,6 +38,8 @@ public sealed class Inventory
             CREATE TABLE IF NOT EXISTS seed (id INTEGER PRIMARY KEY);
             CREATE TABLE IF NOT EXISTS webhook_events (
               id TEXT PRIMARY KEY, state TEXT NOT NULL, touched INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS response_budget (sent_at INTEGER NOT NULL);
+            CREATE INDEX IF NOT EXISTS response_budget_time ON response_budget(sent_at);
             CREATE TABLE IF NOT EXISTS conversations (
               sender TEXT PRIMARY KEY, sku TEXT, branch TEXT, touched INTEGER NOT NULL);
             """;
@@ -97,6 +99,19 @@ public sealed class Inventory
         while (await reader.ReadAsync(ct))
             rows.Add(new(reader.GetString(0), reader.GetString(1), reader.GetString(2), reader.GetInt32(3), reader.GetInt32(4), reader.GetInt32(5)));
         return rows;
+    }
+
+    internal async Task<bool> ReserveResponse(int limit, CancellationToken ct)
+    {
+        await using var db = await Connect(ct);
+        using var tx = db.BeginTransaction();
+        await Run(db, tx, "DELETE FROM response_budget WHERE sent_at < $cutoff", ct,
+            ("$cutoff", Now() - 31 * 86400));
+        var added = await Run(db, tx, """
+            INSERT INTO response_budget SELECT $now WHERE (SELECT COUNT(*) FROM response_budget) < $limit
+            """, ct, ("$now", Now()), ("$limit", limit));
+        tx.Commit();
+        return added == 1;
     }
 
     internal async Task<bool> Claim(string id, CancellationToken ct)

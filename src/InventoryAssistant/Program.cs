@@ -4,12 +4,14 @@ using InventoryAssistant;
 var builder = WebApplication.CreateBuilder(args);
 builder.WebHost.ConfigureKestrel(server => server.Limits.MaxRequestBodySize = 64 * 1024);
 builder.Configuration.AddEnvironmentVariables(prefix: "INVENTORY_");
+builder.Logging.AddFilter("Microsoft.AspNetCore.Hosting.Diagnostics", LogLevel.Warning);
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton(service => new Inventory(
     builder.Configuration["Database:Path"] ?? Path.Combine(builder.Environment.ContentRootPath, ".local", "inventory.db"),
     service.GetRequiredService<TimeProvider>()));
 builder.Services.AddSingleton<Conversation>();
 builder.Services.AddSingleton<FreeInterpreter>();
+builder.Services.AddSingleton<WhatsApp>();
 builder.Services.AddHttpClient("external", client =>
 {
     client.Timeout = TimeSpan.FromSeconds(8);
@@ -23,6 +25,7 @@ builder.Services.AddRateLimiter(options =>
         _ => new() { PermitLimit = 20, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
 });
 var app = builder.Build();
+_ = app.Services.GetRequiredService<WhatsApp>();
 await app.Services.GetRequiredService<Inventory>().Initialize();
 
 app.UseExceptionHandler(error => error.Run(async context =>
@@ -49,4 +52,14 @@ app.MapPost("/api/chat", async (ChatRequest input, Conversation conversation, Ca
     return Results.Ok(await conversation.Reply(input, allowExternalModel: true, ct));
 }).RequireRateLimiting("chat");
 
+app.MapGet("/webhooks/whatsapp", (HttpRequest request, WhatsApp whatsapp) =>
+{
+    request.HttpContext.Response.Headers.CacheControl = "no-store";
+    return whatsapp.Verify(request);
+});
+app.MapPost("/webhooks/whatsapp", (HttpRequest request, WhatsApp whatsapp, CancellationToken ct) =>
+    whatsapp.Receive(request, ct));
+
 app.Run();
+
+public partial class Program;
