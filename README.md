@@ -40,6 +40,23 @@ docker build --target prebuilt --build-context published=.local/publish -t inven
 docker compose up --no-build -d
 ```
 
+## Tests and CI
+
+GitHub Actions runs the .NET integration tests on Linux and Windows and stores the TRX results for seven days. A separate Docker job checks the production image, seeded SQLite data, static assets, and a two-turn chat. The test suite simulates WhatsApp and OpenRouter without external accounts or API keys.
+
+Run the integration tests with the .NET 10 SDK:
+
+```sh
+dotnet restore InventoryAssistant.sln --locked-mode
+dotnet test InventoryAssistant.sln --configuration Release --no-restore
+```
+
+With Docker Compose running against a fresh demo database, verify the HTTP endpoints with Node.js 22:
+
+```sh
+node tests/docker-smoke.mjs http://127.0.0.1:8080
+```
+
 ## Connect WhatsApp Cloud API
 
 Use a dedicated Meta test sender and only your own test recipient numbers. Complete Meta login and the app setup with your own accounts. Keep billing disabled for a zero-cost test. Current message allowances and account-level charges are described in [Meta pricing](https://developers.facebook.com/documentation/business-messaging/whatsapp/pricing/#free-tier-of-monthly-service-messages).
