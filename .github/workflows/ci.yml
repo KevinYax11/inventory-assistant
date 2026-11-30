@@ -1,0 +1,27 @@
+name: CI
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - run: dotnet restore InventoryAssistant.sln --locked-mode
+      - run: dotnet test InventoryAssistant.sln --configuration Release --no-restore
+      - run: node --check src/InventoryAssistant/wwwroot/app.js
+      - name: Smoke test the Docker image
+        run: |
+          docker build -t inventory-assistant:ci .
+          docker run -d --name inventory-ci -p 127.0.0.1:8080:8080 inventory-assistant:ci
+          curl --fail --retry 10 --retry-connrefused http://127.0.0.1:8080/health
+          docker exec inventory-ci test -s /data/inventory.db
