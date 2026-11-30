@@ -2,26 +2,75 @@ name: CI
 
 on:
   push:
-    branches: [main, develop]
+    branches: [main, develop, 'feat/**', 'fix/**', 'docs/**']
   pull_request:
+    branches: [main, develop]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  test:
-    runs-on: ubuntu-latest
+  tests:
+    name: Integration tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
-      - run: dotnet restore InventoryAssistant.sln --locked-mode
-      - run: dotnet test InventoryAssistant.sln --configuration Release --no-restore
-      - run: node --check src/InventoryAssistant/wwwroot/app.js
-      - name: Smoke test the Docker image
+      - name: Restore locked dependencies
+        run: dotnet restore InventoryAssistant.sln --locked-mode
+      - name: Run integration tests
+        run: dotnet test InventoryAssistant.sln --configuration Release --no-restore --logger "trx;LogFileName=integration.trx" --results-directory TestResults
+      - name: Upload test results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: inventory-tests-${{ matrix.os }}
+          path: TestResults/*.trx
+          if-no-files-found: ignore
+          retention-days: 7
+
+  docker:
+    name: Docker smoke test
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check JavaScript syntax
+        run: node --check src/InventoryAssistant/wwwroot/app.js
+      - name: Build the production image
+        run: docker build --target production -t inventory-assistant:ci .
+      - name: Verify HTTP endpoints and SQLite
         run: |
-          docker build -t inventory-assistant:ci .
           docker run -d --name inventory-ci -p 127.0.0.1:8080:8080 inventory-assistant:ci
-          curl --fail --silent --show-error --retry 12 --retry-all-errors --retry-delay 1 --max-time 3 http://127.0.0.1:8080/health || { docker logs inventory-ci; exit 1; }
+          curl --fail --silent --show-error --retry 15 --retry-all-errors --retry-delay 1 --max-time 3 http://127.0.0.1:8080/health
+          node tests/docker-smoke.mjs
           docker exec inventory-ci test -s /data/inventory.db
+      - name: Show container logs on failure
+        if: failure()
+        run: docker logs inventory-ci
+        continue-on-error: true
+      - name: Remove the test container
+        if: always()
+        run: |
+          if docker container inspect inventory-ci > /dev/null 2>&1; then
+            docker rm -f inventory-ci
+          fi
