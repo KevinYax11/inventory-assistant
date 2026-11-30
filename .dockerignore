@@ -1,0 +1,9 @@
+.git
+.github
+.local
+**/.local
+**/bin
+**/obj
+.env
+.env.*
+artifacts
