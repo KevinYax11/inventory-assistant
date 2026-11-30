@@ -28,7 +28,17 @@ Try the following messages in order:
 4. `¿Qué debo reponer en Xela?`
 5. `¿Qué se vendió más en los últimos 7 días?`
 
-The second reply uses the product from the previous turn. The third asks for a SKU when the name is ambiguous.
+The second reply uses the product from the previous turn. Follow-ups can change the branch or date range while retaining the previous query type. The third asks for a SKU when the name is ambiguous.
+
+### Build the runtime image from an existing SDK
+
+When the SDK is already installed locally, build just the runtime image. This also uses the same SQLite volume and port.
+
+```sh
+dotnet publish src/InventoryAssistant -c Release -o .local/publish
+docker build --target prebuilt --build-context published=.local/publish -t inventory-assistant-inventory .
+docker compose up --no-build -d
+```
 
 ## Connect WhatsApp Cloud API
 
@@ -59,9 +69,9 @@ The default demo uses a local Spanish interpreter and needs no account. To add a
 
 1. Sign in to [OpenRouter](https://openrouter.ai/keys) and create a key. Set `INVENTORY_OpenRouter__ApiKey` privately. Keep credits and automatic top-ups disabled for this demo.
 2. Restart the app. The web chat can use OpenRouter for questions the local interpreter cannot resolve. For synthetic WhatsApp tests, explicitly set `INVENTORY_WhatsApp__AllowExternalModel=true` and restart. The WhatsApp adapter defaults to local interpretation.
-3. The application uses `openrouter/free`, asks for structured output, requests providers that deny data collection, and sets zero maximum input, output, and request prices. It caps attempts at 40 per UTC day and 15 per minute per process. The [provider quota](https://openrouter.ai/collections/free-models/) also applies. Invalid output, unavailable free routes, and upstream rate limits fall back to the local interpreter's help response.
+3. The application uses `openrouter/free`, asks for structured output, requests providers that deny data collection, and sets zero maximum input, output, and request prices. It caps attempts at 40 per UTC day and 15 per minute per process. The [provider quota](https://openrouter.ai/collections/free-models/) also applies. The app respects upstream cooldowns on rate limits, and local inventory queries work throughout. For an unsupported question, the local interpreter prompts for a clearer stock, sales, or replenishment request.
 
-OpenRouter receives the question, its inventory context, and catalog names and codes. Contact identifiers and inventory counts stay in the application. Use synthetic conversations when testing with a hosted model. Review [WhatsApp Business terms](https://www.whatsapp.com/legal/business-solution-terms/) and your provider agreement before sending real customer messages to a hosted model.
+OpenRouter receives the question, its inventory context, and catalog names and codes. The attached context omits contact identifiers and inventory counts. Use synthetic conversations when testing with a hosted model, since the text of the question is sent as entered. Review [WhatsApp Business terms](https://www.whatsapp.com/legal/business-solution-terms/) and your provider agreement before sending real customer messages to a hosted model.
 
 ## Architecture
 
@@ -77,7 +87,7 @@ flowchart LR
 ```
 
 - Only predefined, parameterized read queries can calculate an answer. The application owns SQL execution and all displayed inventory figures.
-- The webhook validates Meta's signature against the original request body, checks the configured recipient number and sender allowlist, and deduplicates message IDs in SQLite. Conversation context is stored under a keyed sender identifier for up to 24 hours.
+- The webhook validates Meta's signature against the original request body, checks the configured recipient number and sender allowlist, and deduplicates message IDs in SQLite. The last product, branch, query type, and sales period are stored under a keyed sender identifier for up to 24 hours of inactivity.
 - The response budget is shared by the app instances that share its SQLite database. Use a dedicated Meta test number. A dedicated test number keeps the local cap aligned with that sender’s usage.
 - Graph rejection with a transient status permits webhook redelivery. A connection failure after an outbound request starts has an uncertain outcome and is recorded as handled to avoid automatic duplicate replies.
 - The browser console exposes the fictional catalog by design. A production rollout with real stock data would require an authorization layer for those routes.

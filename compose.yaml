@@ -1,3 +1,4 @@
+name: inventory-assistant
 services:
   inventory:
     build: .

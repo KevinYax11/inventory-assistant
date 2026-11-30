@@ -11,6 +11,7 @@ public sealed class FreeInterpreter(IHttpClientFactory clients, IConfiguration c
     private long minute = -1;
     private int daily;
     private int perMinute;
+    private DateTimeOffset retryAfter;
 
     internal async Task<Query?> Interpret(string message, ChatContext context, StockRow[] products, string[] branches, CancellationToken ct)
     {
@@ -37,7 +38,17 @@ public sealed class FreeInterpreter(IHttpClientFactory clients, IConfiguration c
         try
         {
             using var response = await clients.CreateClient("external").SendAsync(request, ct);
-            if (!response.IsSuccessStatusCode) return null;
+            if (!response.IsSuccessStatusCode)
+            {
+                if ((int)response.StatusCode == 429)
+                {
+                    var retry = response.Headers.RetryAfter;
+                    var pause = retry?.Delta ?? (retry?.Date is { } date ? date - clock.GetUtcNow() : TimeSpan.FromMinutes(15));
+                    Pause(pause > TimeSpan.Zero ? pause : TimeSpan.FromMinutes(1));
+                }
+                else if ((int)response.StatusCode >= 500) Pause(TimeSpan.FromSeconds(30));
+                return null;
+            }
             using var envelope = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
             var content = envelope.RootElement.GetProperty("choices")[0].GetProperty("message").GetProperty("content").GetString();
             if (string.IsNullOrWhiteSpace(content)) return null;
@@ -54,10 +65,24 @@ public sealed class FreeInterpreter(IHttpClientFactory clients, IConfiguration c
                 (sku is not null && !products.Any(item => item.Sku == sku)) || (branch is not null && !branches.Contains(branch))) return null;
             return new(kind.Value, sku, branch, days);
         }
-        catch (Exception error) when (!ct.IsCancellationRequested && (error is HttpRequestException or OperationCanceledException
-            or JsonException or InvalidOperationException or KeyNotFoundException or FormatException or IndexOutOfRangeException))
+        catch (Exception error) when (!ct.IsCancellationRequested && (error is HttpRequestException or OperationCanceledException))
+        {
+            Pause(TimeSpan.FromSeconds(30));
+            return null;
+        }
+        catch (Exception error) when (error is JsonException or InvalidOperationException or KeyNotFoundException
+            or FormatException or IndexOutOfRangeException)
         {
             return null;
+        }
+    }
+
+    private void Pause(TimeSpan duration)
+    {
+        lock (gate)
+        {
+            var next = clock.GetUtcNow() + (duration > TimeSpan.FromDays(1) ? TimeSpan.FromDays(1) : duration);
+            if (next > retryAfter) retryAfter = next;
         }
     }
 
@@ -65,7 +90,9 @@ public sealed class FreeInterpreter(IHttpClientFactory clients, IConfiguration c
     {
         lock (gate)
         {
-            var now = clock.GetUtcNow().ToUnixTimeSeconds();
+            var current = clock.GetUtcNow();
+            if (current < retryAfter) return false;
+            var now = current.ToUnixTimeSeconds();
             if (day != now / 86400) { day = now / 86400; daily = 0; }
             if (minute != now / 60) { minute = now / 60; perMinute = 0; }
             if (daily >= 40 || perMinute >= 15) return false;

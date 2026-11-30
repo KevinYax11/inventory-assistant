@@ -165,7 +165,49 @@ public sealed class ConsultationTests : IDisposable
         Assert.DoesNotContain(Sender, Assert.Single(modelRequests));
     }
 
-    private HttpClient Start(bool whatsapp = true, int responseLimit = 800, string? modelReply = null, bool allowExternalOnWhatsApp = false)
+    [Fact]
+    public async Task FollowUpsPreserveQueryKindAndAllowChangingThePeriod()
+    {
+        using var client = Start();
+        var initial = await Chat(client, "¿Cuánto se vendió de FO-120 en Xela en los últimos 7 días?");
+        var delta = await Chat(client, "¿Y en los últimos 30 días?", initial.Context);
+        Assert.Equal(30, delta.Days);
+        Assert.Equal("FO-120", delta.Context.Sku);
+        Assert.Equal("Xela", delta.Context.Branch);
+        Assert.Equal(12, Assert.Single(delta.Rows).Sold);
+        var moved = await Chat(client, "¿Y en la otra sucursal?", delta.Context);
+        Assert.Equal(30, moved.Days);
+        Assert.Equal(9, Assert.Single(moved.Rows).Sold);
+    }
+
+    [Fact]
+    public async Task WhatsAppKeepsTheSalesPeriodInItsStoredContext()
+    {
+        using var client = Start();
+        using var first = await Event(client, "message-1", "¿Cuánto se vendió de FO-120 en Xela en los últimos 30 días?");
+        using var followUp = await Event(client, "message-2", "¿Y en la otra sucursal?");
+        Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, followUp.StatusCode);
+        Assert.Collection(replies,
+            answer => Assert.Contains("Xela en los últimos 30 días", answer),
+            answer => Assert.Contains("Totonicapán en los últimos 30 días", answer));
+    }
+
+    [Fact]
+    public async Task RateLimitedModelPausesWhileLocalQueriesContinue()
+    {
+        using var client = Start(modelReply: "unused", providerRateLimited: true);
+        var first = await Chat(client, "Necesito verificar si puedo entregar el pedido del taller.");
+        var second = await Chat(client, "Describe las posibilidades para ese pedido.");
+        var supported = await Chat(client, "FO-120 en Xela");
+        Assert.Equal("local", first.Method);
+        Assert.Equal("local", second.Method);
+        Assert.Single(modelRequests);
+        Assert.Equal(8, Assert.Single(supported.Rows).Available);
+    }
+
+    private HttpClient Start(bool whatsapp = true, int responseLimit = 800, string? modelReply = null,
+        bool allowExternalOnWhatsApp = false, bool providerRateLimited = false)
     {
         factory = new WebApplicationFactory<Program>().WithWebHostBuilder(host =>
         {
@@ -186,7 +228,7 @@ public sealed class ConsultationTests : IDisposable
             {
                 services.RemoveAll<TimeProvider>();
                 services.AddSingleton<TimeProvider>(new FrozenTime());
-                services.AddHttpClient("external").ConfigurePrimaryHttpMessageHandler(() => new ExternalStub(replies, status, modelRequests, modelReply));
+                services.AddHttpClient("external").ConfigurePrimaryHttpMessageHandler(() => new ExternalStub(replies, status, modelRequests, modelReply, providerRateLimited));
             });
         });
         return factory.CreateClient();
@@ -230,7 +272,7 @@ public sealed class ConsultationTests : IDisposable
     }
 
     private sealed class ExternalStub(ConcurrentQueue<string> output, ConcurrentQueue<HttpStatusCode> status,
-        ConcurrentQueue<string> modelRequests, string? modelReply) : HttpMessageHandler
+        ConcurrentQueue<string> modelRequests, string? modelReply, bool providerRateLimited) : HttpMessageHandler
     {
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
@@ -244,6 +286,12 @@ public sealed class ConsultationTests : IDisposable
                 var provider = json.RootElement.GetProperty("provider");
                 Assert.Equal("deny", provider.GetProperty("data_collection").GetString());
                 Assert.All(provider.GetProperty("max_price").EnumerateObject(), item => Assert.Equal(0, item.Value.GetInt32()));
+                if (providerRateLimited)
+                {
+                    var rateLimited = new HttpResponseMessage(HttpStatusCode.TooManyRequests);
+                    rateLimited.Headers.RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(TimeSpan.FromMinutes(20));
+                    return rateLimited;
+                }
                 return new HttpResponseMessage(HttpStatusCode.OK)
                 {
                     Content = JsonContent.Create(new { choices = new[] { new { message = new { content = modelReply } } } })
