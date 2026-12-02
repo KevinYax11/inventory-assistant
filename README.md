@@ -1,26 +1,28 @@
-# Inventory Assistant
+# Bodega — Inventory Assistant
 
-An inventory assistant for WhatsApp with real stock and sales queries, follow-up questions, and a browser console for testing. The Spanish demo uses a fictional parts catalog across Xela and Totonicapán. The assistant determines what to look up and ASP.NET Core reads the figures from SQLite.
+Asistente de inventario para WhatsApp y consola web. Recibe preguntas en español sobre existencias, ventas y reposición, recuerda el contexto de la conversación y busca las cifras en SQLite. La demostración usa un catálogo ficticio de repuestos en Xela y Totonicapán.
 
-## Run locally
+[![CI](https://github.com/KevinYax11/inventory-assistant/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/KevinYax11/inventory-assistant/actions/workflows/ci.yml)
 
-With Docker and Docker Compose v2:
+## Ejecutar en local
+
+Con Docker y Docker Compose v2:
 
 ```sh
 docker compose up --build -d
 ```
 
-Open [localhost:8080](http://localhost:8080). SQLite is created automatically in the named Docker volume at `/data/inventory.db`. Restarting the container keeps the database.
+Abre [localhost:8080](http://localhost:8080). Docker crea la base SQLite en el volumen nombrado, bajo `/data/inventory.db`. Reiniciar el contenedor conserva los datos.
 
-With the .NET 10 SDK:
+También puedes usar el SDK de .NET 10:
 
 ```sh
 dotnet run --project src/InventoryAssistant --urls http://127.0.0.1:8080
 ```
 
-The local SDK run creates `src/InventoryAssistant/.local/inventory.db`. Override the location with `INVENTORY_Database__Path` if needed. A fresh database seeds stock and a set of sales dated two days before initialization, so those sales eventually move outside the recent sales window.
+La ejecución con el SDK crea `src/InventoryAssistant/.local/inventory.db`. Usa `INVENTORY_Database__Path` para cambiar la ruta. Una base nueva incluye existencias y ventas de dos días antes de la inicialización. Esas ventas dejan de aparecer en los períodos recientes conforme avanza el tiempo.
 
-Try the following messages in order:
+### Probar una conversación
 
 1. `¿Cuántos FO-120 quedan en Xela?`
 2. `¿Y en la otra sucursal?`
@@ -28,11 +30,9 @@ Try the following messages in order:
 4. `¿Qué debo reponer en Xela?`
 5. `¿Qué se vendió más en los últimos 7 días?`
 
-The second reply uses the product from the previous turn. Follow-ups can change the branch or date range while retaining the previous query type. The third asks for a SKU when the name is ambiguous.
+La segunda pregunta conserva el producto y cambia la sucursal. Una repregunta de ventas también permite cambiar el período. Si coinciden varios productos, el asistente pide su SKU para aclarar.
 
-### Build the runtime image from an existing SDK
-
-When the SDK is already installed locally, build just the runtime image. This also uses the same SQLite volume and port.
+### Construir la imagen con un SDK ya instalado
 
 ```sh
 dotnet publish src/InventoryAssistant -c Release -o .local/publish
@@ -40,80 +40,69 @@ docker build --target prebuilt --build-context published=.local/publish -t inven
 docker compose up --no-build -d
 ```
 
-## Tests and CI
+## Pruebas y CI
 
-GitHub Actions runs the .NET integration tests on Linux and Windows and stores the TRX results for seven days. A separate Docker job checks the production image, seeded SQLite data, static assets, and a two-turn chat. The test suite simulates WhatsApp and OpenRouter without external accounts or API keys.
-
-Run the integration tests with the .NET 10 SDK:
+GitHub Actions ejecuta las pruebas de integración de .NET en Linux y Windows y conserva los informes TRX durante siete días. Otro trabajo construye la imagen de producción y verifica los archivos de la consola, SQLite y una conversación de dos turnos. Meta y OpenRouter se simulan en las pruebas.
 
 ```sh
 dotnet restore InventoryAssistant.sln --locked-mode
 dotnet test InventoryAssistant.sln --configuration Release --no-restore
 ```
 
-With Docker Compose running against a fresh demo database, verify the HTTP endpoints with Node.js 22:
+Con Docker Compose en ejecución y una base de demostración recién creada, verifica los endpoints HTTP con Node.js 22:
 
 ```sh
 node tests/docker-smoke.mjs http://127.0.0.1:8080
 ```
 
-## Connect WhatsApp Cloud API
+## Conectar WhatsApp Cloud API
 
-Use a dedicated Meta test sender and only your own test recipient numbers. Complete Meta login and the app setup with your own accounts. Keep billing disabled for a zero-cost test. Current message allowances and account-level charges are described in [Meta pricing](https://developers.facebook.com/documentation/business-messaging/whatsapp/pricing/#free-tier-of-monthly-service-messages).
+Usa un remitente de prueba de Meta y tus propios números de destinatario de prueba. Mantén desactivada la facturación para esta demostración. Consulta las [tarifas de Meta](https://developers.facebook.com/documentation/business-messaging/whatsapp/pricing/#free-tier-of-monthly-service-messages) para conocer las reglas de la cuenta.
 
-1. In the [Meta Cloud API quickstart](https://developers.facebook.com/documentation/business-messaging/whatsapp/get-started/), create a Meta app with the WhatsApp use case. In **API Setup**, select the test sender, add your mobile number as a test recipient, and send Meta's initial test message. Reply from that phone to open the customer service window. Note the **Phone number ID**, which differs from the phone number itself.
-2. In Meta, obtain the **App secret** and a test **access token** with permission to send WhatsApp messages. For a longer-lived test, use the system-user token flow in Meta's quickstart. Generate a long random verification token for the callback. Use Node.js or a password manager to generate it, for example `node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"`.
-3. Copy `.env.example` to `.env` for Docker Compose. Set the following values and run `docker compose up --build -d`. With the .NET SDK, load these same variables into the terminal environment before starting the app. The app validates required WhatsApp settings on startup. Store production values in your deployment's secret store.
+1. Sigue la [guía de inicio de Meta](https://developers.facebook.com/documentation/business-messaging/whatsapp/get-started/) para crear una aplicación con el caso de uso de WhatsApp. En **API Setup**, elige el remitente de prueba, agrega tu número como destinatario y envía el mensaje inicial. Responde desde ese teléfono para abrir la ventana de atención. Guarda el **Phone number ID**.
+2. Obtén el secreto de la aplicación y un token de acceso de prueba que permita enviar mensajes. Para una prueba prolongada, consulta el flujo de token de usuario del sistema de Meta. Genera un token aleatorio para verificar el webhook con `node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"`.
+3. Copia `.env.example` a `.env`, configura estas variables y ejecuta `docker compose up --build -d`. Si usas el SDK, carga las mismas variables en la terminal. Guarda los secretos de producción en el gestor de secretos de tu despliegue.
 
-   | Variable | Value |
-   | --- | --- |
-   | `INVENTORY_WhatsApp__Enabled` | `true` |
-   | `INVENTORY_WhatsApp__AppSecret` | App secret from Meta |
-   | `INVENTORY_WhatsApp__VerifyToken` | Your random verification token |
-   | `INVENTORY_WhatsApp__AccessToken` | Meta WhatsApp access token |
-   | `INVENTORY_WhatsApp__PhoneNumberId` | Meta test phone number ID |
-   | `INVENTORY_WhatsApp__AllowedSenders` | Comma-separated test recipient numbers, country code included, digits only |
-   | `INVENTORY_WhatsApp__GraphVersion` | Defaults to `v27.0`. Match a supported Graph API version in your Meta app. |
-   | `INVENTORY_WhatsApp__ResponseLimit` | Defaults to 800 outbound attempts per rolling 31 days. Maximum 900. |
+| Variable | Valor |
+| --- | --- |
+| `INVENTORY_WhatsApp__Enabled` | `true` |
+| `INVENTORY_WhatsApp__AppSecret` | Secreto de la aplicación de Meta |
+| `INVENTORY_WhatsApp__VerifyToken` | Token aleatorio de verificación |
+| `INVENTORY_WhatsApp__AccessToken` | Token de acceso de WhatsApp |
+| `INVENTORY_WhatsApp__PhoneNumberId` | Identificador del teléfono de prueba de Meta |
+| `INVENTORY_WhatsApp__AllowedSenders` | Números de prueba separados por comas, con código de país y solo dígitos |
+| `INVENTORY_WhatsApp__GraphVersion` | `v27.0` por defecto. Usa una versión admitida por tu aplicación de Meta |
+| `INVENTORY_WhatsApp__ResponseLimit` | 800 intentos en 31 días móviles por defecto. Máximo 900 |
 
-4. Make the app reachable through HTTPS. For a local demo, [Cloudflare Quick Tunnels](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/) provides a temporary URL with `cloudflared tunnel --url http://127.0.0.1:8080`. Keep the app and tunnel running while testing. The URL changes when the tunnel restarts.
-5. In Meta's WhatsApp webhook settings, set the callback URL to `https://<your-host>/webhooks/whatsapp` and enter the same verification token. Subscribe to the `messages` field on the WhatsApp Business Account. Meta sends the verification request and then posts signed events to the same endpoint.
-6. From your permitted test number, send `¿Cuántos FO-120 quedan en Xela?` and then `¿Y en la otra sucursal?`. Check the server logs alongside WhatsApp Manager if the conversation fails. The service only replies to permitted senders using non-template text messages within the service window. The integration handles incoming service conversations.
+4. Expón la aplicación por HTTPS. Para una prueba local, [Cloudflare Quick Tunnels](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/) crea una URL temporal con `cloudflared tunnel --url http://127.0.0.1:8080`. Mantén la app y el túnel abiertos durante la prueba.
+5. En el webhook de WhatsApp, configura `https://<tu-dominio>/webhooks/whatsapp`, usa el mismo token de verificación y suscribe el campo `messages`. Meta valida el callback y envía eventos firmados a esa ruta.
+6. Desde el número autorizado, envía `¿Cuántos FO-120 quedan en Xela?` y luego `¿Y en la otra sucursal?`. Si falla, revisa los registros del servidor y WhatsApp Manager. El servicio responde a remitentes autorizados dentro de la ventana de atención con mensajes de texto sin plantilla.
 
-### Optional OpenRouter interpretation
+## Interpretación opcional con OpenRouter
 
-The default demo uses a local Spanish interpreter and needs no account. To add a free model:
+El intérprete local en español funciona sin cuenta. Para usar el modelo como respaldo:
 
-1. Sign in to [OpenRouter](https://openrouter.ai/keys) and create a key. Set `INVENTORY_OpenRouter__ApiKey` privately. Keep credits and automatic top-ups disabled for this demo.
-2. Restart the app. The web chat can use OpenRouter for questions the local interpreter cannot resolve. For synthetic WhatsApp tests, explicitly set `INVENTORY_WhatsApp__AllowExternalModel=true` and restart. The WhatsApp adapter defaults to local interpretation.
-3. The application uses `openrouter/free`, asks for structured output, requests providers that deny data collection, and sets zero maximum input, output, and request prices. It caps attempts at 40 per UTC day and 15 per minute per process. The [provider quota](https://openrouter.ai/collections/free-models/) also applies. The app respects upstream cooldowns on rate limits, and local inventory queries work throughout. For an unsupported question, the local interpreter prompts for a clearer stock, sales, or replenishment request.
+1. Crea una clave en [OpenRouter](https://openrouter.ai/keys) y guarda `INVENTORY_OpenRouter__ApiKey` como secreto. Mantén desactivados los créditos y las recargas automáticas de la demostración.
+2. Reinicia la aplicación. El chat web puede consultar el modelo cuando el intérprete local no resuelve una pregunta. Para habilitarlo en una prueba ficticia de WhatsApp, configura `INVENTORY_WhatsApp__AllowExternalModel=true` y reinicia.
+3. La ruta `openrouter/free` solicita salida estructurada, proveedores que denieguen la recolección de datos y límites de precio en cero. La aplicación limita los intentos a 40 por día UTC y 15 por minuto por proceso, además de la [cuota del proveedor](https://openrouter.ai/collections/free-models/). Si recibe un límite de cuota, suspende temporalmente el respaldo y mantiene las consultas locales compatibles.
 
-OpenRouter receives the question, its inventory context, and catalog names and codes. The attached context omits contact identifiers and inventory counts. Use synthetic conversations when testing with a hosted model, since the text of the question is sent as entered. Review [WhatsApp Business terms](https://www.whatsapp.com/legal/business-solution-terms/) and your provider agreement before sending real customer messages to a hosted model.
+OpenRouter recibe la pregunta, los nombres y códigos de catálogo y el contexto sin identificadores de contacto ni cifras de existencias. Para probar un modelo externo, usa conversaciones ficticias. Revisa los [términos de WhatsApp Business](https://www.whatsapp.com/legal/business-solution-terms/) y el acuerdo del proveedor antes de enviar conversaciones reales.
 
-## Architecture
+## Arquitectura
 
 ```mermaid
 flowchart LR
-    Web[Browser console] --> API[ASP.NET Core]
+    Web[Consola web] --> API[ASP.NET Core]
     Meta[WhatsApp Cloud API] --> API
-    API --> Conversation[Conversation service]
-    Conversation --> Local[Local Spanish interpreter]
-    Conversation -. optional .-> OpenRouter[OpenRouter free classifier]
+    API --> Conversation[Servicio de conversación]
+    Conversation --> Local[Intérprete local]
+    Conversation -. opcional .-> OpenRouter[OpenRouter]
     Conversation --> SQLite[(SQLite)]
     API --> Meta
 ```
 
-- Only predefined, parameterized read queries can calculate an answer. The application owns SQL execution and all displayed inventory figures.
-- The webhook validates Meta's signature against the original request body, checks the configured recipient number and sender allowlist, and deduplicates message IDs in SQLite. The last product, branch, query type, and sales period are stored under a keyed sender identifier for up to 24 hours of inactivity.
-- The response budget is shared by the app instances that share its SQLite database. Use a dedicated Meta test number. A dedicated test number keeps the local cap aligned with that sender’s usage.
-- Graph rejection with a transient status permits webhook redelivery. A connection failure after an outbound request starts has an uncertain outcome and is recorded as handled to avoid automatic duplicate replies.
-- The browser console exposes the fictional catalog by design. A production rollout with real stock data would require an authorization layer for those routes.
-
-## Verify
-
-```sh
-dotnet restore InventoryAssistant.sln --locked-mode
-dotnet test InventoryAssistant.sln --configuration Release --no-restore
-```
-
-Tests use a separate SQLite database and simulate Meta's outgoing API. They cover follow-up context, clarification, low stock, sales, webhook verification, signature checks, repeat deliveries, the outbound budget, and the optional model path.
+- Las cifras proceden de consultas SQL de lectura predefinidas y parametrizadas. El modelo interpreta solicitudes y la aplicación ejecuta la consulta.
+- El webhook valida la firma de Meta, el identificador del teléfono y la lista de remitentes. Deduplica mensajes en SQLite y conserva el contexto durante un máximo de 24 horas de inactividad, asociado a un identificador de remitente derivado con clave.
+- Las instancias que comparten SQLite comparten el presupuesto de respuestas. Usar un remitente gratuito dedicado facilita controlar el consumo de la demo.
+- Un rechazo temporal de Graph permite un reintento. Si se interrumpe una entrega de resultado incierto, el servicio registra el mensaje como procesado para evitar respuestas duplicadas.
+- La consola expone un catálogo ficticio. Para servir existencias reales, protege las rutas con autorización.
